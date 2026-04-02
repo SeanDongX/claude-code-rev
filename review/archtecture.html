@@ -1,0 +1,1953 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Claude Code 架构综述</title>
+    <meta name="color-scheme" content="dark">
+    <style>
+      :root {
+        --bg: #060b16;
+        --panel: rgba(10, 18, 34, 0.74);
+        --panel-strong: rgba(12, 21, 39, 0.92);
+        --line: rgba(108, 187, 255, 0.16);
+        --line-strong: rgba(108, 187, 255, 0.32);
+        --ink: #edf6ff;
+        --ink-soft: #9fb3d1;
+        --accent: #73e7ff;
+        --accent-2: #5d7cff;
+        --accent-3: #ff7d59;
+        --shadow: 0 28px 100px rgba(0, 0, 0, 0.42);
+        --radius: 24px;
+        --radius-sm: 16px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        color: var(--ink);
+        background:
+          radial-gradient(circle at 12% 0%, rgba(93, 124, 255, 0.24), transparent 24%),
+          radial-gradient(circle at 88% 8%, rgba(115, 231, 255, 0.18), transparent 22%),
+          radial-gradient(circle at 70% 40%, rgba(255, 125, 89, 0.12), transparent 26%),
+          linear-gradient(180deg, #060b16 0%, #091121 42%, #060914 100%);
+        font-family: "Avenir Next", "SF Pro Display", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+        line-height: 1.8;
+      }
+
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background-image:
+          linear-gradient(rgba(115, 231, 255, 0.055) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(115, 231, 255, 0.055) 1px, transparent 1px);
+        background-size: 24px 24px;
+        mask-image: radial-gradient(circle at center, black 34%, transparent 88%);
+      }
+
+      body::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background:
+          radial-gradient(circle at 18% 18%, rgba(93, 124, 255, 0.13), transparent 20%),
+          radial-gradient(circle at 82% 12%, rgba(115, 231, 255, 0.12), transparent 20%),
+          radial-gradient(circle at 72% 72%, rgba(255, 125, 89, 0.08), transparent 24%);
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      .shell {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 40px 24px 72px;
+      }
+
+      .hero {
+        position: relative;
+        overflow: hidden;
+        padding: 48px;
+        border: 1px solid rgba(115, 231, 255, 0.22);
+        border-radius: 32px;
+        background:
+          radial-gradient(circle at top right, rgba(115, 231, 255, 0.14), transparent 34%),
+          radial-gradient(circle at bottom left, rgba(93, 124, 255, 0.12), transparent 32%),
+          linear-gradient(135deg, rgba(10, 18, 34, 0.92), rgba(8, 14, 28, 0.82));
+        box-shadow: var(--shadow);
+        backdrop-filter: blur(18px);
+      }
+
+      .hero::after {
+        content: "";
+        position: absolute;
+        width: 420px;
+        height: 420px;
+        right: -120px;
+        top: -160px;
+        border-radius: 999px;
+        background: radial-gradient(circle, rgba(115, 231, 255, 0.2), transparent 64%);
+      }
+
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 18px;
+        padding: 8px 14px;
+        border: 1px solid rgba(115, 231, 255, 0.24);
+        border-radius: 999px;
+        background: rgba(12, 24, 42, 0.72);
+        color: var(--accent);
+        font: 600 12px/1 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+
+      .hero h1 {
+        margin: 0;
+        max-width: 11ch;
+        font: 700 clamp(2.6rem, 5vw, 4.6rem)/1.02 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+        letter-spacing: -0.04em;
+        background: linear-gradient(135deg, #ffffff 0%, #9ee9ff 42%, #7b89ff 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+
+      .hero p {
+        position: relative;
+        z-index: 1;
+        margin: 20px 0 0;
+        max-width: 72ch;
+        color: #b7cae5;
+        font-size: 1.02rem;
+      }
+
+      .hero-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 26px;
+      }
+
+      .meta-chip {
+        padding: 10px 14px;
+        border: 1px solid rgba(108, 187, 255, 0.18);
+        border-radius: 14px;
+        background: rgba(11, 21, 38, 0.72);
+        color: #c4d4eb;
+        font: 500 0.95rem/1.2 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+      }
+
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 300px;
+        gap: 28px;
+        margin-top: 28px;
+        align-items: start;
+      }
+
+      .article {
+        display: grid;
+        gap: 22px;
+      }
+
+      .doc-section,
+      .toc {
+        border: 1px solid rgba(108, 187, 255, 0.14);
+        border-radius: var(--radius);
+        background: var(--panel);
+        backdrop-filter: blur(14px);
+        box-shadow: var(--shadow);
+      }
+
+      .doc-section {
+        padding: 28px 30px 30px;
+      }
+
+      .intro-card {
+        background:
+          radial-gradient(circle at top right, rgba(115, 231, 255, 0.1), transparent 32%),
+          linear-gradient(180deg, rgba(12, 22, 40, 0.92), rgba(9, 17, 31, 0.84));
+      }
+
+      .section-kicker {
+        margin-bottom: 10px;
+        color: var(--accent);
+        font: 700 0.75rem/1 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+
+      .doc-section h2 {
+        margin: 0 0 18px;
+        font: 700 clamp(1.75rem, 3vw, 2.5rem)/1.12 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+        letter-spacing: -0.03em;
+        color: #f4f9ff;
+      }
+
+      .subheading {
+        margin: 30px 0 12px;
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+        font-family: "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+        letter-spacing: -0.02em;
+      }
+
+      .subheading:first-child {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: 0;
+      }
+
+      .doc-section h3 {
+        font-size: 1.3rem;
+      }
+
+      .doc-section h4,
+      .doc-section h5 {
+        font-size: 1.05rem;
+      }
+
+      .doc-section p,
+      .doc-section li,
+      .doc-section td,
+      .doc-section th,
+      .doc-section blockquote {
+        font-size: 1rem;
+      }
+
+      .doc-section p,
+      .doc-section ul,
+      .doc-section ol,
+      .doc-section blockquote,
+      .doc-section .table-wrap,
+      .doc-section .diagram-card,
+      .code-block,
+      .doc-section hr {
+        margin: 0 0 18px;
+      }
+
+      .doc-section p:last-child,
+      .doc-section ul:last-child,
+      .doc-section ol:last-child,
+      .doc-section blockquote:last-child,
+      .doc-section .table-wrap:last-child,
+      .doc-section .code-block:last-child {
+        margin-bottom: 0;
+      }
+
+      .doc-section ul,
+      .doc-section ol {
+        padding-left: 1.35rem;
+      }
+
+      .doc-section li + li {
+        margin-top: 8px;
+      }
+
+      .doc-section strong {
+        color: #ffffff;
+      }
+
+      .doc-section code {
+        padding: 0.15em 0.45em;
+        border-radius: 8px;
+        background: rgba(93, 124, 255, 0.16);
+        color: #97f1ff;
+        font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+        font-size: 0.92em;
+      }
+
+      .code-block {
+        position: relative;
+        padding: 52px 18px 18px;
+        overflow: auto;
+        border: 1px solid rgba(108, 187, 255, 0.18);
+        border-radius: 18px;
+        background:
+          radial-gradient(circle at top right, rgba(93, 124, 255, 0.2), transparent 30%),
+          linear-gradient(180deg, #0a1324, #08101e);
+        color: #e9eef6;
+      }
+
+      .code-block code {
+        display: block;
+        padding: 0;
+        background: transparent;
+        color: inherit;
+        white-space: pre;
+        font-size: 0.9rem;
+        line-height: 1.6;
+      }
+
+      .code-label {
+        position: absolute;
+        top: 14px;
+        left: 16px;
+        padding: 6px 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        color: rgba(255, 255, 255, 0.86);
+        font: 600 0.76rem/1 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      blockquote {
+        padding: 18px 20px;
+        border-left: 4px solid rgba(115, 231, 255, 0.72);
+        border-radius: 0 16px 16px 0;
+        background: rgba(18, 36, 60, 0.82);
+        color: #b8cae4;
+      }
+
+      blockquote p {
+        margin: 0;
+      }
+
+      hr {
+        border: 0;
+        border-top: 1px solid var(--line);
+      }
+
+      .table-wrap {
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: rgba(11, 20, 37, 0.84);
+      }
+
+      .table-wrap table {
+        min-width: 680px;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      th,
+      td {
+        padding: 14px 16px;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid rgba(108, 187, 255, 0.1);
+      }
+
+      thead th {
+        background: linear-gradient(180deg, rgba(18, 34, 56, 0.96), rgba(13, 26, 45, 0.94));
+        font-family: "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+      }
+
+      tbody tr:last-child td {
+        border-bottom: 0;
+      }
+
+      tbody tr:nth-child(even) td {
+        background: rgba(93, 124, 255, 0.06);
+      }
+
+      .diagram-card {
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        background:
+          radial-gradient(circle at top right, rgba(115, 231, 255, 0.12), transparent 28%),
+          linear-gradient(180deg, rgba(10, 19, 35, 0.96), rgba(8, 15, 28, 0.88));
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+      }
+
+      .diagram-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 18px 18px 0;
+      }
+
+      .diagram-eyebrow {
+        margin-bottom: 6px;
+        color: var(--accent);
+        font: 700 0.72rem/1 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+
+      .diagram-header figcaption {
+        font: 700 1.05rem/1.2 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+      }
+
+      .diagram-link {
+        flex: none;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(14, 27, 46, 0.9);
+        color: #9feaff;
+        font: 600 0.9rem/1 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+      }
+
+      .diagram-link:hover {
+        text-decoration: none;
+        background: rgba(93, 124, 255, 0.16);
+      }
+
+      .diagram-note {
+        flex: none;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: rgba(14, 27, 46, 0.9);
+        color: #bad0ec;
+        font: 600 0.84rem/1 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+      }
+
+      .diagram-image {
+        display: block;
+        width: 100%;
+        height: auto;
+        padding: 14px;
+      }
+
+      .mermaid-card {
+        padding-bottom: 14px;
+        background:
+          radial-gradient(circle at top right, rgba(115, 231, 255, 0.14), transparent 30%),
+          radial-gradient(circle at bottom left, rgba(93, 124, 255, 0.12), transparent 28%),
+          linear-gradient(180deg, rgba(9, 18, 34, 0.98), rgba(8, 14, 27, 0.9));
+      }
+
+      .mermaid-render {
+        padding: 8px 14px 0;
+      }
+
+      .mermaid {
+        display: block;
+        margin: 0;
+        overflow: auto;
+        padding: 18px 16px;
+        border: 1px solid rgba(108, 187, 255, 0.14);
+        border-radius: 20px;
+        background:
+          radial-gradient(circle at top right, rgba(115, 231, 255, 0.12), transparent 28%),
+          linear-gradient(180deg, rgba(9, 18, 34, 0.96), rgba(10, 16, 30, 0.98));
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.05),
+          0 0 0 1px rgba(93, 124, 255, 0.04);
+        min-height: 220px;
+      }
+
+      .mermaid svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
+      .mermaid-source {
+        margin: 14px 14px 0;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        background: rgba(11, 20, 36, 0.88);
+      }
+
+      .mermaid-source summary {
+        cursor: pointer;
+        padding: 12px 14px;
+        color: var(--ink-soft);
+        font: 600 0.9rem/1.2 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+      }
+
+      .mermaid-source-block {
+        margin: 0;
+        padding: 0 14px 14px;
+        overflow: auto;
+        color: var(--ink);
+      }
+
+      .mermaid-source-block code {
+        display: block;
+        white-space: pre;
+        padding: 14px;
+        border-radius: 14px;
+        background: rgba(93, 124, 255, 0.08);
+        color: #d9ecff;
+      }
+
+      .toc {
+        position: sticky;
+        top: 24px;
+        padding: 24px 20px;
+      }
+
+      .toc h2 {
+        margin: 0 0 12px;
+        font: 700 1rem/1.1 "Avenir Next", "Helvetica Neue", "PingFang SC", sans-serif;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: #ffffff;
+      }
+
+      .toc p {
+        margin: 0 0 18px;
+        color: var(--ink-soft);
+        font-size: 0.94rem;
+      }
+
+      .toc-scroll {
+        max-height: calc(100vh - 180px);
+        overflow: auto;
+        padding-right: 6px;
+      }
+
+      .toc-scroll::-webkit-scrollbar {
+        width: 10px;
+      }
+
+      .toc-scroll::-webkit-scrollbar-thumb {
+        border: 2px solid transparent;
+        border-radius: 999px;
+        background: rgba(115, 231, 255, 0.22);
+        background-clip: padding-box;
+      }
+
+      .toc-scroll::-webkit-scrollbar-track {
+        background: rgba(8, 15, 28, 0.24);
+        border-radius: 999px;
+      }
+
+      .toc-nav {
+        display: grid;
+        gap: 12px;
+      }
+
+      .toc-group {
+        display: grid;
+        gap: 8px;
+      }
+
+      .toc-group + .toc-group {
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+
+      .toc-group-header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px;
+        align-items: start;
+      }
+
+      .toc-children {
+        display: grid;
+        gap: 8px;
+        padding-left: 8px;
+        overflow: hidden;
+        transition: max-height 180ms ease, opacity 180ms ease, padding-top 180ms ease;
+      }
+
+      .toc-group[data-collapsed="true"] .toc-children {
+        max-height: 0;
+        opacity: 0;
+        padding-top: 0;
+      }
+
+      .toc-group[data-collapsed="false"] .toc-children {
+        max-height: 480px;
+        opacity: 1;
+      }
+
+      .toc-group-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 34px;
+        height: 34px;
+        border: 1px solid rgba(108, 187, 255, 0.18);
+        border-radius: 11px;
+        background: rgba(14, 25, 44, 0.88);
+        color: var(--ink-soft);
+        cursor: pointer;
+        transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+      }
+
+      .toc-group-toggle:hover {
+        background: rgba(93, 124, 255, 0.14);
+        border-color: rgba(115, 231, 255, 0.32);
+        color: var(--ink);
+      }
+
+      .toc-group-toggle:focus-visible {
+        outline: 2px solid rgba(115, 231, 255, 0.72);
+        outline-offset: 3px;
+      }
+
+      .toc-group-toggle-glyph {
+        display: inline-block;
+        font-size: 0.95rem;
+        line-height: 1;
+        transition: transform 180ms ease;
+      }
+
+      .toc-group[data-collapsed="true"] .toc-group-toggle-glyph {
+        transform: rotate(-90deg);
+      }
+
+      .toc-item {
+        display: block;
+        padding: 10px 12px;
+        border-radius: 12px;
+        color: var(--ink);
+        transition: background 160ms ease, transform 160ms ease;
+      }
+
+      .toc-item:hover {
+        background: rgba(93, 124, 255, 0.12);
+        text-decoration: none;
+        transform: translateX(2px);
+      }
+
+      .toc-level-3 {
+        margin-left: 12px;
+        color: var(--ink-soft);
+        font-size: 0.94rem;
+      }
+
+      .toc-parent {
+        font-weight: 600;
+      }
+
+      .toc-orphan {
+        margin-left: 0;
+      }
+
+      .footer-note {
+        margin-top: 16px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+        color: var(--ink-soft);
+        font-size: 0.9rem;
+      }
+
+      @media (max-width: 1080px) {
+        .layout {
+          grid-template-columns: 1fr;
+        }
+
+        .toc {
+          position: static;
+          order: -1;
+        }
+
+        .toc-scroll {
+          max-height: 44vh;
+        }
+      }
+
+      @media (max-width: 720px) {
+        .shell {
+          padding: 18px 14px 40px;
+        }
+
+        .hero {
+          padding: 28px 22px;
+          border-radius: 24px;
+        }
+
+        .doc-section {
+          padding: 22px 18px;
+          border-radius: 22px;
+        }
+
+        .hero h1 {
+          max-width: none;
+        }
+
+        .toc {
+          padding: 18px 16px;
+          border-radius: 22px;
+        }
+
+        .toc h2 {
+          margin-bottom: 12px;
+        }
+
+        .toc-scroll {
+          max-height: 38vh;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="hero">
+        <div class="eyebrow">Static HTML Export</div>
+        <h1>Claude Code 架构综述</h1>
+        <p>从当前代码快照看，这个项目不是单一的命令行工具，而是一个本地 Agent 运行时平台，叠加了终端 UI、会话编排、工具执行、权限与沙箱、远程会话、插件/MCP/技能扩展等多层能力。   它的核心形态可以概括为：</p>
+        <div class="hero-meta">
+          <div class="meta-chip">17 个一级章节</div>
+          <div class="meta-chip">35 个子章节</div>
+          <div class="meta-chip">源文件：review/archtecture.md</div>
+        </div>
+      </header>
+
+      <div class="layout">
+        <main class="article">
+          
+      <section class="doc-section" id="结论-2">
+        <div class="section-kicker">Section</div>
+        <h2>结论</h2>
+        <div class="section-body">
+          <p>从当前代码快照看，这个项目不是单一的命令行工具，而是一个本地 Agent 运行时平台，叠加了终端 UI、会话编排、工具执行、权限与沙箱、远程会话、插件/MCP/技能扩展等多层能力。<br>它的核心形态可以概括为：</p>
+<ul><li>入口层：<code>bootstrap-entry.ts</code> -&gt; <code>entrypoints/cli.tsx</code> -&gt; <code>main.tsx</code></li><li>交互层：<code>screens/REPL.tsx</code> + <code>components/</code> + 自研 <code>ink/</code></li><li>Agent 主循环：<code>query.ts</code> + <code>QueryEngine.ts</code>（headless/SDK 包装）</li><li>能力层：<code>commands.ts</code>、<code>tools.ts</code>、<code>services/mcp/client.ts</code></li><li>执行层：<code>services/tools/*</code> + <code>tasks/*</code></li><li>状态与持久化：<code>state/*</code> + <code>utils/sessionStorage.ts</code> + <code>memdir/*</code> + <code>services/compact/*</code></li><li>安全层：<code>utils/permissions/*</code> + <code>utils/sandbox/*</code> + 各工具自身校验</li><li>远程层：<code>bridge/*</code> + <code>remote/*</code> + <code>cli/print.ts</code> + <code>cli/structuredIO.ts</code></li></ul>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="说明与边界-3">
+        <div class="section-kicker">Section</div>
+        <h2>说明与边界</h2>
+        <div class="section-body">
+          <ul><li>当前工作区是一个可正常构建的仓库根目录，能看到 <code>package.json</code>、<code>README.md</code>、<code>.git</code>；同时它也是一个恢复出来的源码树，<code>package.json</code> 明确标注为 restored snapshot。</li><li>从代码导入可以较明确地判断，这是一套基于 Bun、TypeScript、React、Anthropic SDK、MCP SDK 的客户端/Agent 运行时。</li><li>代码里大量使用 <code>feature('...')</code>、<code>process.env.USER_TYPE === 'ant'</code>、<code>src/...</code> 路径别名，说明它是同一代码库产出多个发行形态的产品。</li></ul>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="总体架构图-4">
+        <div class="section-kicker">Section</div>
+        <h2>总体架构图</h2>
+        <div class="section-body">
+          <p>下面改成 Mermaid 版总架构图，主展示不再依赖 SVG；对应源码保存在 <a href="architecture-overview.mmd">architecture-overview.mmd</a>。</p>
+<figure class="diagram-card mermaid-card">
+  <div class="diagram-header">
+    <div>
+      <div class="diagram-eyebrow">Architecture Map</div>
+      <figcaption>Claude Code 总体架构图</figcaption>
+    </div>
+    <a class="diagram-link" href="architecture-overview.mmd">Mermaid</a>
+  </div>
+  <div class="mermaid-render">
+    <pre class="mermaid">flowchart TB
+    U([用户输入&lt;br/&gt;SDK stdin&lt;br/&gt;远程事件])
+
+    subgraph L1[&quot;Entry &amp; Boot&quot;]
+        BOOT[&quot;bootstrap-entry.ts&lt;br/&gt;macro bootstrap&quot;]
+        CLI[&quot;entrypoints/cli.tsx&lt;br/&gt;fast path / mode routing&quot;]
+        MAIN[&quot;main.tsx&lt;br/&gt;init / commands / tools&lt;br/&gt;MCP / plugins / skills&quot;]
+    end
+
+    subgraph L2[&quot;Interaction Surface&quot;]
+        REPL[&quot;screens/REPL.tsx&lt;br/&gt;Ink UI / session orchestration&quot;]
+        HEADLESS[&quot;cli/print.ts + structuredIO.ts&lt;br/&gt;headless / SDK transport&quot;]
+    end
+
+    subgraph L3[&quot;Agent Runtime&quot;]
+        ENGINE[&quot;QueryEngine.ts&lt;br/&gt;session shell&quot;]
+        QUERY[&quot;query.ts&lt;br/&gt;streaming / tool turns&lt;br/&gt;compact / fallback / hooks&quot;]
+    end
+
+    subgraph L4[&quot;Execution &amp; Extension&quot;]
+        CMD[&quot;Commands&quot;]
+        TOOLS[&quot;Tools&quot;]
+        EXT[&quot;MCP / Plugins / Skills&quot;]
+        TASKS[&quot;Tasks / Remote Sessions&quot;]
+    end
+
+    subgraph L5[&quot;State &amp; Safety&quot;]
+        STATE[&quot;AppState / transcript&lt;br/&gt;sessionStorage / memdir&quot;]
+        SAFE[&quot;Permissions / Sandbox&lt;br/&gt;policy guards&quot;]
+        OUT[&quot;Terminal UI / structured output&quot;]
+    end
+
+    U --&gt; BOOT --&gt; CLI --&gt; MAIN
+    MAIN --&gt; REPL
+    MAIN --&gt; HEADLESS
+    REPL --&gt; QUERY
+    HEADLESS --&gt; ENGINE
+    ENGINE --&gt; QUERY
+
+    MAIN -. loads .-&gt; CMD
+    MAIN -. loads .-&gt; TOOLS
+    MAIN -. loads .-&gt; EXT
+
+    QUERY --&gt; TOOLS
+    QUERY --&gt; TASKS
+    EXT --&gt; TOOLS
+    TOOLS --&gt; STATE
+    TASKS --&gt; STATE
+    CMD --&gt; STATE
+    SAFE -. guards .-&gt; TOOLS
+    SAFE -. guards .-&gt; TASKS
+    STATE --&gt; OUT
+
+    classDef entry fill:#111c36,stroke:#46dbff,color:#edf6ff,stroke-width:1.4px;
+    classDef surface fill:#18254a,stroke:#7c8dff,color:#edf6ff,stroke-width:1.4px;
+    classDef core fill:#0f2f43,stroke:#63efff,color:#edf6ff,stroke-width:1.6px;
+    classDef capability fill:#1a213e,stroke:#ff8d68,color:#fff4ef,stroke-width:1.4px;
+    classDef foundation fill:#162131,stroke:#8ce7ff,color:#edf6ff,stroke-width:1.4px;
+
+    class U,BOOT,CLI,MAIN entry;
+    class REPL,HEADLESS surface;
+    class ENGINE,QUERY core;
+    class CMD,TOOLS,EXT,TASKS capability;
+    class STATE,SAFE,OUT foundation;</pre>
+  </div>
+  <details class="mermaid-source">
+    <summary>查看 Mermaid 源码</summary>
+    <pre class="mermaid-source-block"><code>flowchart TB
+    U([用户输入&lt;br/&gt;SDK stdin&lt;br/&gt;远程事件])
+
+    subgraph L1[&quot;Entry &amp; Boot&quot;]
+        BOOT[&quot;bootstrap-entry.ts&lt;br/&gt;macro bootstrap&quot;]
+        CLI[&quot;entrypoints/cli.tsx&lt;br/&gt;fast path / mode routing&quot;]
+        MAIN[&quot;main.tsx&lt;br/&gt;init / commands / tools&lt;br/&gt;MCP / plugins / skills&quot;]
+    end
+
+    subgraph L2[&quot;Interaction Surface&quot;]
+        REPL[&quot;screens/REPL.tsx&lt;br/&gt;Ink UI / session orchestration&quot;]
+        HEADLESS[&quot;cli/print.ts + structuredIO.ts&lt;br/&gt;headless / SDK transport&quot;]
+    end
+
+    subgraph L3[&quot;Agent Runtime&quot;]
+        ENGINE[&quot;QueryEngine.ts&lt;br/&gt;session shell&quot;]
+        QUERY[&quot;query.ts&lt;br/&gt;streaming / tool turns&lt;br/&gt;compact / fallback / hooks&quot;]
+    end
+
+    subgraph L4[&quot;Execution &amp; Extension&quot;]
+        CMD[&quot;Commands&quot;]
+        TOOLS[&quot;Tools&quot;]
+        EXT[&quot;MCP / Plugins / Skills&quot;]
+        TASKS[&quot;Tasks / Remote Sessions&quot;]
+    end
+
+    subgraph L5[&quot;State &amp; Safety&quot;]
+        STATE[&quot;AppState / transcript&lt;br/&gt;sessionStorage / memdir&quot;]
+        SAFE[&quot;Permissions / Sandbox&lt;br/&gt;policy guards&quot;]
+        OUT[&quot;Terminal UI / structured output&quot;]
+    end
+
+    U --&gt; BOOT --&gt; CLI --&gt; MAIN
+    MAIN --&gt; REPL
+    MAIN --&gt; HEADLESS
+    REPL --&gt; QUERY
+    HEADLESS --&gt; ENGINE
+    ENGINE --&gt; QUERY
+
+    MAIN -. loads .-&gt; CMD
+    MAIN -. loads .-&gt; TOOLS
+    MAIN -. loads .-&gt; EXT
+
+    QUERY --&gt; TOOLS
+    QUERY --&gt; TASKS
+    EXT --&gt; TOOLS
+    TOOLS --&gt; STATE
+    TASKS --&gt; STATE
+    CMD --&gt; STATE
+    SAFE -. guards .-&gt; TOOLS
+    SAFE -. guards .-&gt; TASKS
+    STATE --&gt; OUT
+
+    classDef entry fill:#111c36,stroke:#46dbff,color:#edf6ff,stroke-width:1.4px;
+    classDef surface fill:#18254a,stroke:#7c8dff,color:#edf6ff,stroke-width:1.4px;
+    classDef core fill:#0f2f43,stroke:#63efff,color:#edf6ff,stroke-width:1.6px;
+    classDef capability fill:#1a213e,stroke:#ff8d68,color:#fff4ef,stroke-width:1.4px;
+    classDef foundation fill:#162131,stroke:#8ce7ff,color:#edf6ff,stroke-width:1.4px;
+
+    class U,BOOT,CLI,MAIN entry;
+    class REPL,HEADLESS surface;
+    class ENGINE,QUERY core;
+    class CMD,TOOLS,EXT,TASKS capability;
+    class STATE,SAFE,OUT foundation;</code></pre>
+  </details>
+</figure>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="一组关键概念-5">
+        <div class="section-kicker">Section</div>
+        <h2>一组关键概念</h2>
+        <div class="section-body">
+          <div class="table-wrap"><table><thead><tr><th>概念</th><th>作用</th><th>代表文件</th></tr></thead><tbody><tr><td><code>Command</code></td><td>用户主动触发的本地命令，通常对应 <code>/xxx</code></td><td><code>commands.ts</code>, <code>types/command.ts</code>, <code>commands/*</code></td></tr><tr><td><code>Tool</code></td><td>暴露给模型调用的能力，带 schema、权限与执行逻辑</td><td><code>Tool.ts</code>, <code>tools.ts</code>, <code>tools/*</code></td></tr><tr><td><code>Task</code></td><td>长时或后台执行单元，本地 bash、子代理、远程代理都归一到任务模型</td><td><code>Task.ts</code>, <code>tasks/*</code></td></tr><tr><td><code>AppState</code></td><td>整个会话的聚合状态，覆盖消息、工具权限、MCP、任务、通知、插件等</td><td><code>state/AppStateStore.ts</code></td></tr><tr><td><code>QueryEngine</code></td><td>headless/SDK 的会话包装层，持有跨 turn 状态并驱动 <code>query.ts</code></td><td><code>QueryEngine.ts</code>, <code>query.ts</code></td></tr><tr><td><code>StructuredIO</code></td><td>SDK/headless 模式下的 stdio 控制协议适配层</td><td><code>cli/structuredIO.ts</code>, <code>cli/print.ts</code></td></tr></tbody></table></div>
+<p>这里最重要的区分是：</p>
+<ul><li><code>Command</code> 解决“用户如何控制系统”</li><li><code>Tool</code> 解决“模型可以调用什么能力”</li><li><code>Task</code> 解决“哪些执行需要跨时间持续存在”</li></ul>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="1-启动链路与模式分流-6">
+        <div class="section-kicker">Section</div>
+        <h2>1. 启动链路与模式分流</h2>
+        <div class="section-body">
+          <h3 id="1-1-极轻量入口-7" class="subheading">1.1 极轻量入口</h3>
+<p>严格说最外层入口是 <code>bootstrap-entry.ts</code>：</p>
+<ul><li>先执行 <code>ensureBootstrapMacro()</code></li><li>再动态导入 <code>entrypoints/cli.tsx</code></li></ul>
+<p>而 <code>entrypoints/cli.tsx</code> 本身只做最早期的 fast-path 分流，避免完整加载整个应用：</p>
+<ul><li><code>--version</code></li><li>系统 prompt dump</li><li>MCP/Chrome Native Host/Computer Use 的专用入口</li><li>bridge/daemon/background session 等专用模式</li></ul>
+<p>也就是说，<code>bootstrap-entry.ts</code> + <code>entrypoints/cli.tsx</code> 负责极早期引导与模式分流，真正的“应用内核”仍然在 <code>main.tsx</code>。</p>
+<h3 id="1-2-main-tsx-是总装配器-8" class="subheading">1.2 <code>main.tsx</code> 是总装配器</h3>
+<p><code>main.tsx</code> 是仓库里最重的中枢文件之一，负责：</p>
+<ul><li>解析 CLI 参数和运行模式</li><li>调用 <code>entrypoints/init.ts</code> 完成初始化</li><li>加载命令、工具、MCP 配置、插件、技能、Agent 定义</li><li>建立权限上下文、模型配置、远程配置</li><li>选择 interactive REPL 或 <code>--print</code> headless 路径</li></ul>
+<p>这里的设计特征很明显：<br>项目不是“小而美的模块化入口”，而是“一个大总装配器 + 多个细分子系统”。</p>
+<h3 id="1-3-初始化阶段不是-ui-初始化-而是运行时初始化-9" class="subheading">1.3 初始化阶段不是 UI 初始化，而是运行时初始化</h3>
+<p><code>entrypoints/init.ts</code> 做的是运行环境级别的准备：</p>
+<ul><li>配置系统启用</li><li>安全环境变量和 CA 证书注入</li><li>proxy / mTLS / upstream proxy</li><li>遥测初始化</li><li>OAuth 账户补全</li><li>远程托管配置与策略限制的预加载</li><li>scratchpad / LSP cleanup / 团队清理注册</li></ul>
+<p>这意味着它更接近“runtime bootstrap”，不是 React 应用常见的轻入口。</p>
+<h3 id="1-4-交互模式与-headless-模式共享-query-ts-但不共享同一层包装-10" class="subheading">1.4 交互模式与 headless 模式共享 <code>query.ts</code>，但不共享同一层包装</h3>
+<ul><li>交互模式：<code>replLauncher.tsx</code> -&gt; <code>components/App.tsx</code> -&gt; <code>screens/REPL.tsx</code> -&gt; <code>query.ts</code></li><li>非交互模式：<code>cli/print.ts</code> + <code>cli/structuredIO.ts</code> -&gt; <code>ask()</code> -&gt; <code>QueryEngine.ts</code> -&gt; <code>query.ts</code></li></ul>
+<p>二者差异主要在“输入输出介质”“是否需要会话包装层”“UI 是否存在”；底层的 turn loop 与工具运行时是共享的，但当前 REPL 并不直接走 <code>QueryEngine</code>。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="2-终端-ui-层-11">
+        <div class="section-kicker">Section</div>
+        <h2>2. 终端 UI 层</h2>
+        <div class="section-body">
+          <h3 id="2-1-不是直接使用官方-ink-而是自研-深改版终端渲染层-12" class="subheading">2.1 不是直接使用官方 Ink，而是自研/深改版终端渲染层</h3>
+<p><code>ink/</code> 目录体量很大，包含：</p>
+<ul><li>reconciler</li><li>DOM 抽象</li><li>renderer</li><li>layout / yoga</li><li>selection / search highlight / click / hover</li><li>terminal diff 输出</li><li>alt-screen / cursor / tab status / OSC/CSI/DEC 控制</li></ul>
+<p>这说明项目把终端 UI 当成核心产品能力，而不是仅把它当“打印文本的壳”。</p>
+<h3 id="2-2-screens-repl-tsx-是交互态的整合中枢-13" class="subheading">2.2 <code>screens/REPL.tsx</code> 是交互态的整合中枢</h3>
+<p><code>REPL.tsx</code> 负责把大量子系统编进一个会话：</p>
+<ul><li>消息列表和 prompt input</li><li>命令队列</li><li>权限弹窗</li><li>远程会话</li><li>任务列表</li><li>IDE 集成</li><li>语音、提示、通知、compact、session restore</li><li>MCP 连接管理</li><li>插件和技能变更监听</li></ul>
+<p>它不是一个“纯视图”文件，而是交互模式下的 orchestration layer。</p>
+<h3 id="2-3-顶层状态容器很薄-14" class="subheading">2.3 顶层状态容器很薄</h3>
+<p><code>components/App.tsx</code> 本身很薄，只负责挂几个 provider：</p>
+<ul><li><code>AppStateProvider</code></li><li><code>StatsProvider</code></li><li><code>FpsMetricsProvider</code></li></ul>
+<p>真正复杂的是 <code>REPL.tsx</code> 和下游 hooks/components。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="3-agent-主循环-15">
+        <div class="section-kicker">Section</div>
+        <h2>3. Agent 主循环</h2>
+        <div class="section-body">
+          <h3 id="3-1-queryengine-ts-是-headless-sdk-的会话引擎封装-16" class="subheading">3.1 <code>QueryEngine.ts</code> 是 headless/SDK 的会话引擎封装</h3>
+<p><code>QueryEngine</code> 把对话状态、权限拒绝、文件缓存、累计 usage、可中断控制等会话级信息包装成一个对象。<br>它的主要价值是给 <code>ask()</code> / SDK / headless 路径提供一个可复用的会话包装层。</p>
+<p>需要特别说明的是：当前交互式 REPL 直接调用 <code>query.ts</code>，并没有统一走 <code>QueryEngine</code>。<br>所以更准确的关系是：</p>
+<ul><li><code>query.ts</code> 是共享的 turn loop</li><li><code>QueryEngine.ts</code> 是 headless/SDK 的 session wrapper</li></ul>
+<h3 id="3-2-query-ts-是真正的-agentic-turn-循环-17" class="subheading">3.2 <code>query.ts</code> 是真正的 agentic turn 循环</h3>
+<p><code>query.ts</code> 才是核心循环，负责：</p>
+<ul><li>规范化消息并构造 API 请求</li><li>处理 thinking / tool_use / tool_result</li><li>处理 auto compact / reactive compact / snip</li><li>处理 fallback、stop hooks、token budget</li><li>在 assistant 发出工具调用后进入工具执行轮次</li></ul>
+<p>换句话说，<code>QueryEngine</code> 更像会话外壳，<code>query.ts</code> 才是单轮多步执行状态机。</p>
+<h3 id="3-3-api-层与执行层是分离的-18" class="subheading">3.3 API 层与执行层是分离的</h3>
+<ul><li><code>services/api/claude.ts</code>：模型请求、流式事件、beta header、provider 差异、usage/cost</li><li><code>services/tools/toolOrchestration.ts</code>：工具批处理与并发策略</li><li><code>services/tools/toolExecution.ts</code>：单个工具执行、权限、hook、telemetry、错误归类</li></ul>
+<p><code>toolOrchestration.ts</code> 里一个很关键的设计是：<br>会先按“是否可并发安全”分组，读类工具可批量并发，写类或不确定安全的工具走串行。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="4-命令-工具-技能-插件-mcp-的扩展模型-19">
+        <div class="section-kicker">Section</div>
+        <h2>4. 命令、工具、技能、插件、MCP 的扩展模型</h2>
+        <div class="section-body">
+          <p>这是本仓库最强的架构特征之一：它不是只有一种扩展方式，而是至少五种。</p>
+<h3 id="4-1-命令系统-20" class="subheading">4.1 命令系统</h3>
+<p><code>commands.ts</code> 负责汇总内建命令，并按 feature gate 做裁剪。<br><code>commands/*</code> 下是大量本地命令实现，如配置、权限、插件、MCP、resume、review、tasks、bridge 等。</p>
+<p>这一层面向“用户显式控制”。</p>
+<h3 id="4-2-工具系统-21" class="subheading">4.2 工具系统</h3>
+<p><code>tools.ts</code> 是模型工具注册中心，统一定义：</p>
+<ul><li>基础工具集合</li><li>feature gate 裁剪</li><li>deny rule 过滤</li><li>simple mode / coordinator mode 特殊过滤</li><li>MCP 工具合并策略</li></ul>
+<p>其中 <code>assembleToolPool()</code> 很关键，它是 REPL 和 headless 共用的工具池装配函数，避免两套运行时出现能力漂移。</p>
+<h3 id="4-3-技能系统-22" class="subheading">4.3 技能系统</h3>
+<p><code>skills/loadSkillsDir.ts</code> 表明“技能”是基于 Markdown + frontmatter 的 DSL：</p>
+<ul><li>可声明描述、when-to-use、参数、允许工具、模型、effort</li><li>可绑定 hooks</li><li>可限制路径作用域</li><li>可携带 shell/frontmatter 行为</li></ul>
+<p>技能更像“可热加载的 prompt/行为模板层”。</p>
+<h3 id="4-4-插件系统-23" class="subheading">4.4 插件系统</h3>
+<p><code>utils/plugins/pluginLoader.ts</code> 展示了插件是文件目录级扩展，支持：</p>
+<ul><li><code>plugin.json</code></li><li><code>commands/</code></li><li><code>agents/</code></li><li><code>hooks/</code></li></ul>
+<p>同时还有 marketplace、git 源、缓存、版本化目录、依赖校验、策略限制。<br>插件比技能更重，属于“扩展包”级别。</p>
+<h3 id="4-5-mcp-系统-24" class="subheading">4.5 MCP 系统</h3>
+<p><code>services/mcp/client.ts</code> 是 MCP 适配核心，支持：</p>
+<ul><li>stdio / SSE / streamable HTTP / WebSocket transport</li><li>MCP tools / commands / resources</li><li>OAuth 与 Claude.ai 鉴权</li><li>elicitation URL 交互</li><li>结果持久化与输出裁剪</li></ul>
+<p>MCP 在这里不是“附属插件”，而是一等能力来源。<br>它不仅能加工具，还能加命令、资源和交互流程。</p>
+<h3 id="4-6-hook-系统-25" class="subheading">4.6 Hook 系统</h3>
+<p><code>utils/hooks/sessionHooks.ts</code> 说明 hook 也是一等扩展机制：</p>
+<ul><li>支持命令式 hook</li><li>支持内存函数 hook</li><li>绑定到会话事件</li><li>可由技能/插件/运行时动态注入</li></ul>
+<p>因此，这个系统不是“命令 + 工具”二元结构，而是“命令 + 工具 + hook + 技能 + 插件 + MCP”多重扩展结构。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="5-状态管理与持久化-26">
+        <div class="section-kicker">Section</div>
+        <h2>5. 状态管理与持久化</h2>
+        <div class="section-body">
+          <h3 id="5-1-appstate-是单会话聚合状态-27" class="subheading">5.1 <code>AppState</code> 是单会话聚合状态</h3>
+<p><code>state/AppStateStore.ts</code> 的 <code>AppState</code> 非常大，包含：</p>
+<ul><li>settings / model / permission mode</li><li>tasks / foregroundedTask</li><li>mcp / plugins / agentDefinitions</li><li>notifications / elicitation</li><li>fileHistory / attribution / todos</li><li>remote bridge / remote session / companion / footer UI 状态</li></ul>
+<p>这说明项目采用的是“单大状态树 + 局部 hook/selector”的模式，而不是多 store 切片。</p>
+<h3 id="5-2-store-实现很轻-28" class="subheading">5.2 store 实现很轻</h3>
+<p><code>state/store.ts</code> 是一个最小自定义 store：</p>
+<ul><li><code>getState</code></li><li><code>setState</code></li><li><code>subscribe</code></li></ul>
+<p>它很轻，复杂度不在 store 机制本身，而在状态结构和副作用链路上。</p>
+<h3 id="5-3-transcript-是核心持久化介质-29" class="subheading">5.3 transcript 是核心持久化介质</h3>
+<p><code>utils/sessionStorage.ts</code> 负责：</p>
+<ul><li>transcript JSONL 路径与读写</li><li>会话元数据</li><li>message chain</li><li>compact boundary / replay / restore</li><li>remote task sidecar</li><li>worktree/session title/agent setting 等会话附属数据</li></ul>
+<p>这意味着“恢复会话”在此仓库中不是附加功能，而是核心功能。</p>
+<h3 id="5-4-memory-与-compact-是长期会话必要设施-30" class="subheading">5.4 Memory 与 Compact 是长期会话必要设施</h3>
+<ul><li><code>memdir/memdir.ts</code>：持久记忆目录、<code>MEMORY.md</code> 入口、类型化 memory 约束</li><li><code>services/compact/compact.ts</code>：长对话压缩、文件/技能再注入、hook 前后处理</li></ul>
+<p>可以看出该项目把“长期上下文可持续”当成第一类问题来设计，而不是仅依赖模型上下文窗口。</p>
+<h3 id="5-5-文件持久化补充了远程-会话输出链路-31" class="subheading">5.5 文件持久化补充了远程/会话输出链路</h3>
+<p><code>utils/filePersistence/filePersistence.ts</code> 负责 turn 结束后把输出文件扫描并上传/登记，尤其服务于 BYOC 远程环境。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="6-任务与多-agent-运行模型-32">
+        <div class="section-kicker">Section</div>
+        <h2>6. 任务与多 Agent 运行模型</h2>
+        <div class="section-body">
+          <h3 id="6-1-task-ts-定义统一任务抽象-33" class="subheading">6.1 <code>Task.ts</code> 定义统一任务抽象</h3>
+<p>任务类型包括：</p>
+<ul><li><code>local_bash</code></li><li><code>local_agent</code></li><li><code>remote_agent</code></li><li><code>in_process_teammate</code></li><li><code>local_workflow</code></li><li><code>monitor_mcp</code></li><li><code>dream</code></li></ul>
+<p>说明系统把“后台 bash”“本地子代理”“远程代理”“协作 teammate”统一看作任务。</p>
+<h3 id="6-2-任务输出走文件-不只走内存-34" class="subheading">6.2 任务输出走文件，不只走内存</h3>
+<p>从 <code>Task.ts</code>、<code>tasks/LocalShellTask/*</code>、<code>tasks/LocalAgentTask/*</code> 可以看到：</p>
+<ul><li>每个任务都有 <code>outputFile</code></li><li>任务状态与磁盘输出耦合</li><li>UI 通过 task output 文件和状态汇总显示</li></ul>
+<p>这对长任务、后台任务、恢复任务都很重要。</p>
+<h3 id="6-3-本地-agent-与远程-agent-是对称设计-35" class="subheading">6.3 本地 Agent 与远程 Agent 是对称设计</h3>
+<ul><li><code>tasks/LocalAgentTask/LocalAgentTask.tsx</code>：本地子代理、消息队列、progress、transcript retain</li><li><code>tasks/RemoteAgentTask/RemoteAgentTask.tsx</code>：远程 session 轮询、sidecar 元数据、远程 review/ultraplan</li></ul>
+<p>本地和远程在实现细节不同，但都被纳入统一 task 面板和通知模型。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="7-远程-bridge-与-sdk-模式-36">
+        <div class="section-kicker">Section</div>
+        <h2>7. 远程、Bridge 与 SDK 模式</h2>
+        <div class="section-body">
+          <h3 id="7-1-bridge-与-remote-解决的是两个方向的问题-37" class="subheading">7.1 <code>bridge/</code> 与 <code>remote/</code> 解决的是两个方向的问题</h3>
+<ul><li><code>bridge/*</code>：把本机暴露成远程可调度环境</li><li><code>remote/*</code>：本地客户端连接并消费远程会话</li></ul>
+<p>这两个方向不能混为一谈。</p>
+<h3 id="7-2-bridge-是-把本机变成云端工作环境-38" class="subheading">7.2 Bridge 是“把本机变成云端工作环境”</h3>
+<p><code>bridge/bridgeMain.ts</code> 负责：</p>
+<ul><li>环境注册</li><li>轮询工作</li><li>spawn session</li><li>heartbeat / backoff / token refresh</li><li>worktree 生命周期</li></ul>
+<p>这是一个接近 supervisor/worker 的远程控制层。</p>
+<h3 id="7-3-remotesessionmanager-是-本地查看-控制远程会话-39" class="subheading">7.3 RemoteSessionManager 是“本地查看/控制远程会话”</h3>
+<p><code>remote/RemoteSessionManager.ts</code> 负责：</p>
+<ul><li>WebSocket 收远端 SDK 消息</li><li>处理 permission request / cancel</li><li>HTTP 发送消息到远端 session</li></ul>
+<p>它更像“远程会话客户端适配器”。</p>
+<h3 id="7-4-headless-sdk-模式是完整的一等模式-40" class="subheading">7.4 Headless/SDK 模式是完整的一等模式</h3>
+<ul><li><code>cli/structuredIO.ts</code>：stdio 协议、control request/response、权限回传</li><li><code>cli/print.ts</code>：<code>--print</code>、<code>stream-json</code>、RemoteIO、session state、hook/output 协调</li></ul>
+<p>说明 SDK 模式不是 REPL 的简化版，而是单独设计过的运行形态，只是共享底层 query/tool runtime。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="8-安全-权限与沙箱-41">
+        <div class="section-kicker">Section</div>
+        <h2>8. 安全、权限与沙箱</h2>
+        <div class="section-body">
+          <h3 id="8-1-安全模型分两层-42" class="subheading">8.1 安全模型分两层</h3>
+<p>第一层是工作区信任：</p>
+<ul><li><code>interactiveHelpers.tsx</code> 在 interactive 模式下先走 trust dialog</li><li>还会处理 <code>CLAUDE.md</code> 外链、<code>mcp.json</code> 审批等</li></ul>
+<p>第二层是工具权限：</p>
+<ul><li><code>utils/permissions/permissionSetup.ts</code></li><li>各工具自己的输入校验与权限策略</li></ul>
+<p>这两个层次是分开的：<br>“信任仓库”不等于“允许所有工具调用”。</p>
+<h3 id="8-2-权限系统是策略引擎-不只是弹窗-43" class="subheading">8.2 权限系统是策略引擎，不只是弹窗</h3>
+<p><code>permissionSetup.ts</code> 处理：</p>
+<ul><li>permission mode 切换</li><li>auto mode / plan mode 联动</li><li>规则载入</li><li>危险规则识别与剥离</li><li>CLI preset 转换</li></ul>
+<p>它说明权限不是简单的 allow/deny，而是一个带模式迁移和来源追踪的上下文系统。</p>
+<h3 id="8-3-沙箱是独立适配层-44" class="subheading">8.3 沙箱是独立适配层</h3>
+<p><code>utils/sandbox/sandbox-adapter.ts</code> 负责把 Claude Code 自己的设置模型映射到 <code>@anthropic-ai/sandbox-runtime</code>。<br>也就是说，沙箱不是零散嵌入在 BashTool 里，而是专门抽成一层。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="9-编译期-feature-gate-是系统级设计-45">
+        <div class="section-kicker">Section</div>
+        <h2>9. 编译期 feature gate 是系统级设计</h2>
+        <div class="section-body">
+          <p>这个仓库最显著的横切设计之一，是大量使用 <code>bun:bundle</code> 的 <code>feature('...')</code>：</p>
+<ul><li>命令级裁剪</li><li>工具级裁剪</li><li>ant-only/internal 能力裁剪</li><li>bridge / daemon / voice / workflows / proactive 等模块按包编译剔除</li></ul>
+<p>这意味着同一个代码库承载了多个产品形态：</p>
+<ul><li>外部公开版本</li><li>内部 dogfood/ant 版本</li><li>有无特定能力的定制构建</li></ul>
+<p>因此很多文件会显得“分支很多”，这不是偶然，而是产品线策略直接映射到代码结构。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="10-目录职责概览-46">
+        <div class="section-kicker">Section</div>
+        <h2>10. 目录职责概览</h2>
+        <div class="section-body">
+          <p>以下是按当前快照执行 <code>rg --files src/&lt;dir&gt;</code> 粗略统计的文件数，用来观察重心：</p>
+<div class="table-wrap"><table><thead><tr><th>目录</th><th>文件数</th><th>说明</th></tr></thead><tbody><tr><td><code>utils/</code></td><td>574</td><td>基础设施核心，覆盖权限、模型、会话、文件、日志、teleport、插件、bash 解析等</td></tr><tr><td><code>components/</code></td><td>406</td><td>终端 UI 组件层</td></tr><tr><td><code>commands/</code></td><td>213</td><td>用户命令体系</td></tr><tr><td><code>tools/</code></td><td>199</td><td>模型工具体系</td></tr><tr><td><code>services/</code></td><td>148</td><td>API、MCP、compact、analytics、LSP、plugin service 等</td></tr><tr><td><code>hooks/</code></td><td>105</td><td>交互模式下的大量行为编排</td></tr><tr><td><code>ink/</code></td><td>100</td><td>自研终端渲染层</td></tr><tr><td><code>bridge/</code></td><td>33</td><td>远程控制/环境桥接</td></tr><tr><td><code>skills/</code></td><td>53</td><td>技能装载、bundled skills 以及随附 markdown/doc 资产</td></tr><tr><td><code>cli/</code></td><td>20</td><td>headless/SDK/transport/handlers</td></tr><tr><td><code>tasks/</code></td><td>14</td><td>长任务和后台任务模型</td></tr><tr><td><code>state/</code></td><td>6</td><td>会话状态定义和 store</td></tr></tbody></table></div>
+<p>这个比例非常说明问题：<br>项目的复杂度主要不在“业务 API 封装”，而在“本地运行时基础设施”。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="11-架构判断-47">
+        <div class="section-kicker">Section</div>
+        <h2>11. 架构判断</h2>
+        <div class="section-body">
+          <h3 id="11-1-优势-48" class="subheading">11.1 优势</h3>
+<ul><li>交互模式与 headless/SDK 模式共享底层 turn loop 与工具运行时，复用度高。</li><li>Command / Tool / Task / MCP / Skill / Plugin 的分工清晰。</li><li>权限、信任、沙箱、策略限制是系统级设计，不是事后补丁。</li><li>对长会话问题考虑很深，memory、compact、transcript restore 都是一等能力。</li><li>自研 <code>ink/</code> 让终端交互能力远超普通 CLI。</li></ul>
+<h3 id="11-2-代价-49" class="subheading">11.2 代价</h3>
+<ul><li><code>main.tsx</code> 和 <code>screens/REPL.tsx</code> 明显承担了过多 orchestration 责任，认知负担很高。</li><li><code>AppState</code> 很大，跨子系统耦合不可避免。</li><li>feature gate、插件、技能、MCP、hooks 叠加后，行为组合空间非常大，排查问题会比较难。</li><li><code>utils/</code> 体量极大，说明基础设施能力丰富，但也意味着“隐式依赖”很多。</li></ul>
+<h3 id="11-3-我对这个仓库的总体定位-50" class="subheading">11.3 我对这个仓库的总体定位</h3>
+<p>它本质上是一个“终端里的 Agent 操作系统”：</p>
+<ul><li>有自己的 UI 渲染层</li><li>有自己的命令面</li><li>有自己的工具协议</li><li>有自己的任务调度</li><li>有自己的插件与技能生态</li><li>有自己的安全边界</li><li>有自己的远程执行与 SDK 协议</li></ul>
+<p>所以阅读它时，不应该把它当作一个普通 React 项目，也不应该只把它当成一个 CLI。</p>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="12-推荐阅读顺序-51">
+        <div class="section-kicker">Section</div>
+        <h2>12. 推荐阅读顺序</h2>
+        <div class="section-body">
+          <p>如果要继续深入，我建议按下面顺序读：</p>
+<ol><li><code>bootstrap-entry.ts</code> -&gt; <code>entrypoints/cli.tsx</code> -&gt; <code>main.tsx</code></li><li><code>replLauncher.tsx</code> -&gt; <code>components/App.tsx</code> -&gt; <code>screens/REPL.tsx</code></li><li><code>query.ts</code> -&gt; <code>QueryEngine.ts</code> -&gt; <code>services/api/claude.ts</code></li><li><code>Tool.ts</code> -&gt; <code>tools.ts</code> -&gt; <code>services/tools/toolOrchestration.ts</code> -&gt; <code>services/tools/toolExecution.ts</code></li><li><code>commands.ts</code> -&gt; <code>tools.ts</code> -&gt; <code>skills/loadSkillsDir.ts</code> -&gt; <code>utils/plugins/pluginLoader.ts</code> -&gt; <code>services/mcp/client.ts</code></li><li><code>state/AppStateStore.ts</code> -&gt; <code>utils/sessionStorage.ts</code> -&gt; <code>memdir/memdir.ts</code> -&gt; <code>services/compact/compact.ts</code></li><li><code>Task.ts</code> -&gt; <code>tasks/LocalShellTask/*</code> -&gt; <code>tasks/LocalAgentTask/*</code> -&gt; <code>tasks/RemoteAgentTask/*</code></li><li><code>utils/permissions/permissionSetup.ts</code> -&gt; <code>utils/sandbox/sandbox-adapter.ts</code></li><li><code>bridge/bridgeMain.ts</code> 与 <code>remote/RemoteSessionManager.ts</code></li></ol>
+<hr>
+<p>如果后续要继续做更细的拆解，最值得单独出文档的专题有四个：</p>
+<ul><li>REPL 事件与状态流</li><li>Tool/Permission/Hook 执行链</li><li>MCP/插件/技能的扩展边界</li><li>远程会话与 bridge/SDK 协议</li></ul>
+        </div>
+      </section>
+    
+
+      <section class="doc-section" id="13-claude-code-如何读取并理解代码-52">
+        <div class="section-kicker">Section</div>
+        <h2>13. Claude Code 如何读取并理解代码</h2>
+        <div class="section-body">
+          <p>这一点最容易被误解。Claude Code 不是先把整个仓库做成完整索引再回答，而是先拿到系统提示、<code>CLAUDE.md</code>、git 快照、相关附件和记忆，然后在 <code>query.ts</code> 主循环里按需调用 <code>GlobTool</code>、<code>GrepTool</code>、<code>FileReadTool</code>、<code>LSPTool</code>、<code>BashTool</code> 等工具，逐步缩小范围、精确读取、把 <code>tool_result</code> 回写到消息流，再继续推理。</p>
+<p>因此它对代码的“理解”本质上是一个迭代式工作流，而不是单次全量扫描。</p>
+<p>对应的 Mermaid 源文件保存在 <a href="code-understanding-flow.mmd">code-understanding-flow.mmd</a>。</p>
+<figure class="diagram-card mermaid-card">
+  <div class="diagram-header">
+    <div>
+      <div class="diagram-eyebrow">Understanding Flow</div>
+      <figcaption>Claude Code 读取并理解代码流程图</figcaption>
+    </div>
+    <a class="diagram-link" href="code-understanding-flow.mmd">Mermaid</a>
+  </div>
+  <div class="mermaid-render">
+    <pre class="mermaid">flowchart TB
+    INPUT([用户请求&lt;br/&gt;附件 / @提及 / slash command])
+    CONTEXT[&quot;装配上下文&lt;br/&gt;system prompt + CLAUDE.md&lt;br/&gt;git status + memories + diagnostics&quot;]
+    SAMPLE[&quot;QueryEngine / query.ts&lt;br/&gt;采样当前 turn&quot;]
+    DECIDE{&quot;上下文是否足够?&quot;}
+    FINAL([输出回答&lt;br/&gt;tool summary / final result])
+
+    TOOL[&quot;assistant 发起 tool_use&quot;]
+    EXEC[&quot;toolExecution.ts&lt;br/&gt;校验权限 / 并发策略 / 执行&quot;]
+    RESULT[&quot;tool_result&lt;br/&gt;文本片段 / 搜索命中 / 语义结果&quot;]
+    STATE[&quot;transcript + readFileState&lt;br/&gt;把新结果写回上下文&quot;]
+
+    subgraph SEARCH[&quot;按需检索代码&quot;]
+        GLOB[&quot;GlobTool&lt;br/&gt;先找文件范围&quot;]
+        GREP[&quot;GrepTool&lt;br/&gt;找符号 / 文本命中&quot;]
+        READ[&quot;FileReadTool&lt;br/&gt;直接读取源码文本&lt;br/&gt;补行号 / 分段返回&quot;]
+        LSP[&quot;LSPTool&lt;br/&gt;definition / refs / symbols / hover&quot;]
+    end
+
+    INPUT --&gt; CONTEXT --&gt; SAMPLE --&gt; DECIDE
+    DECIDE -- 足够 --&gt; FINAL
+    DECIDE -- 不足 --&gt; TOOL --&gt; EXEC
+    EXEC --&gt; GLOB
+    EXEC --&gt; GREP
+    EXEC --&gt; READ
+    EXEC --&gt; LSP
+    GLOB --&gt; RESULT
+    GREP --&gt; RESULT
+    READ --&gt; RESULT
+    LSP --&gt; RESULT
+    RESULT --&gt; STATE --&gt; SAMPLE
+
+    classDef input fill:#111c36,stroke:#46dbff,color:#edf6ff,stroke-width:1.4px;
+    classDef decision fill:#241f3b,stroke:#7c8dff,color:#edf6ff,stroke-width:1.5px;
+    classDef tool fill:#122d42,stroke:#63efff,color:#edf6ff,stroke-width:1.5px;
+    classDef search fill:#1a213e,stroke:#ff8d68,color:#fff4ef,stroke-width:1.4px;
+    classDef result fill:#162131,stroke:#8ce7ff,color:#edf6ff,stroke-width:1.4px;
+    classDef final fill:#132842,stroke:#67f3c5,color:#edf6ff,stroke-width:1.5px;
+
+    class INPUT,CONTEXT,SAMPLE input;
+    class DECIDE decision;
+    class TOOL,EXEC tool;
+    class GLOB,GREP,READ,LSP search;
+    class RESULT,STATE result;
+    class FINAL final;</pre>
+  </div>
+  <details class="mermaid-source">
+    <summary>查看 Mermaid 源码</summary>
+    <pre class="mermaid-source-block"><code>flowchart TB
+    INPUT([用户请求&lt;br/&gt;附件 / @提及 / slash command])
+    CONTEXT[&quot;装配上下文&lt;br/&gt;system prompt + CLAUDE.md&lt;br/&gt;git status + memories + diagnostics&quot;]
+    SAMPLE[&quot;QueryEngine / query.ts&lt;br/&gt;采样当前 turn&quot;]
+    DECIDE{&quot;上下文是否足够?&quot;}
+    FINAL([输出回答&lt;br/&gt;tool summary / final result])
+
+    TOOL[&quot;assistant 发起 tool_use&quot;]
+    EXEC[&quot;toolExecution.ts&lt;br/&gt;校验权限 / 并发策略 / 执行&quot;]
+    RESULT[&quot;tool_result&lt;br/&gt;文本片段 / 搜索命中 / 语义结果&quot;]
+    STATE[&quot;transcript + readFileState&lt;br/&gt;把新结果写回上下文&quot;]
+
+    subgraph SEARCH[&quot;按需检索代码&quot;]
+        GLOB[&quot;GlobTool&lt;br/&gt;先找文件范围&quot;]
+        GREP[&quot;GrepTool&lt;br/&gt;找符号 / 文本命中&quot;]
+        READ[&quot;FileReadTool&lt;br/&gt;直接读取源码文本&lt;br/&gt;补行号 / 分段返回&quot;]
+        LSP[&quot;LSPTool&lt;br/&gt;definition / refs / symbols / hover&quot;]
+    end
+
+    INPUT --&gt; CONTEXT --&gt; SAMPLE --&gt; DECIDE
+    DECIDE -- 足够 --&gt; FINAL
+    DECIDE -- 不足 --&gt; TOOL --&gt; EXEC
+    EXEC --&gt; GLOB
+    EXEC --&gt; GREP
+    EXEC --&gt; READ
+    EXEC --&gt; LSP
+    GLOB --&gt; RESULT
+    GREP --&gt; RESULT
+    READ --&gt; RESULT
+    LSP --&gt; RESULT
+    RESULT --&gt; STATE --&gt; SAMPLE
+
+    classDef input fill:#111c36,stroke:#46dbff,color:#edf6ff,stroke-width:1.4px;
+    classDef decision fill:#241f3b,stroke:#7c8dff,color:#edf6ff,stroke-width:1.5px;
+    classDef tool fill:#122d42,stroke:#63efff,color:#edf6ff,stroke-width:1.5px;
+    classDef search fill:#1a213e,stroke:#ff8d68,color:#fff4ef,stroke-width:1.4px;
+    classDef result fill:#162131,stroke:#8ce7ff,color:#edf6ff,stroke-width:1.4px;
+    classDef final fill:#132842,stroke:#67f3c5,color:#edf6ff,stroke-width:1.5px;
+
+    class INPUT,CONTEXT,SAMPLE input;
+    class DECIDE decision;
+    class TOOL,EXEC tool;
+    class GLOB,GREP,READ,LSP search;
+    class RESULT,STATE result;
+    class FINAL final;</code></pre>
+  </details>
+</figure>
+<h3 id="13-1-时序图-53" class="subheading">13.1 时序图</h3>
+<p>如果更关心“谁在什么时候参与了这条链路”，下面直接给出 Mermaid 版时序图。它把 <code>processUserInput()</code>、<code>QueryEngine</code>、上下文装配、模型采样、工具执行、<code>tool_result</code> 回流以及 transcript / <code>readFileState</code> 更新放在了一条时间轴上；对应源码也保存在 <a href="code-understanding-sequence.mmd">code-understanding-sequence.mmd</a>。</p>
+<figure class="diagram-card mermaid-card">
+  <div class="diagram-header">
+    <div>
+      <div class="diagram-eyebrow">Sequence Diagram</div>
+      <figcaption>Claude Code 读取并理解代码时序图</figcaption>
+    </div>
+    <a class="diagram-link" href="code-understanding-sequence.mmd">Mermaid</a>
+  </div>
+  <div class="mermaid-render">
+    <pre class="mermaid">sequenceDiagram
+    autonumber
+    actor User
+    participant Input as processUserInput()
+    participant QE as QueryEngine / query.ts
+    participant Ctx as Context Builder
+    participant Model
+    participant Runtime as toolExecution.ts
+    participant Tools as Grep / Glob / FileRead / LSP
+    participant State as transcript / readFileState
+
+    User-&gt;&gt;Input: prompt / pasted files / slash command
+    Input-&gt;&gt;Ctx: getAttachmentMessages()
+    Ctx--&gt;&gt;Input: @提及文件 / IDE 选区 / memories / diagnostics
+    Input-&gt;&gt;QE: normalized user message + attachments
+    QE-&gt;&gt;Ctx: fetchSystemPromptParts()
+    Ctx--&gt;&gt;QE: systemPrompt + CLAUDE.md + gitStatus
+    QE-&gt;&gt;Model: messages + system prompt + tool schemas
+
+    alt 首轮上下文足够
+        Model--&gt;&gt;QE: final answer
+    else 需要更多代码上下文
+        loop 直到上下文足够
+            Model-&gt;&gt;Runtime: tool_use(Grep / Glob / FileRead / LSP)
+            Runtime-&gt;&gt;Tools: validate + permission + execute
+            Note right of Tools: FileRead 默认直接读文本并加行号&lt;br/&gt;LSP 返回 definition / refs / symbols / hover
+            Tools--&gt;&gt;Runtime: 文本片段 / 搜索命中 / 语义结果
+            Runtime-&gt;&gt;State: update readFileState + transcript
+            Runtime--&gt;&gt;QE: user/tool_result message
+            QE-&gt;&gt;Model: re-sample with augmented transcript
+        end
+        Model--&gt;&gt;QE: final answer
+    end
+
+    QE-&gt;&gt;State: persist transcript / usage / compact boundary
+    QE--&gt;&gt;User: streamed answer / tool summary / final result</pre>
+  </div>
+  <details class="mermaid-source">
+    <summary>查看 Mermaid 源码</summary>
+    <pre class="mermaid-source-block"><code>sequenceDiagram
+    autonumber
+    actor User
+    participant Input as processUserInput()
+    participant QE as QueryEngine / query.ts
+    participant Ctx as Context Builder
+    participant Model
+    participant Runtime as toolExecution.ts
+    participant Tools as Grep / Glob / FileRead / LSP
+    participant State as transcript / readFileState
+
+    User-&gt;&gt;Input: prompt / pasted files / slash command
+    Input-&gt;&gt;Ctx: getAttachmentMessages()
+    Ctx--&gt;&gt;Input: @提及文件 / IDE 选区 / memories / diagnostics
+    Input-&gt;&gt;QE: normalized user message + attachments
+    QE-&gt;&gt;Ctx: fetchSystemPromptParts()
+    Ctx--&gt;&gt;QE: systemPrompt + CLAUDE.md + gitStatus
+    QE-&gt;&gt;Model: messages + system prompt + tool schemas
+
+    alt 首轮上下文足够
+        Model--&gt;&gt;QE: final answer
+    else 需要更多代码上下文
+        loop 直到上下文足够
+            Model-&gt;&gt;Runtime: tool_use(Grep / Glob / FileRead / LSP)
+            Runtime-&gt;&gt;Tools: validate + permission + execute
+            Note right of Tools: FileRead 默认直接读文本并加行号&lt;br/&gt;LSP 返回 definition / refs / symbols / hover
+            Tools--&gt;&gt;Runtime: 文本片段 / 搜索命中 / 语义结果
+            Runtime-&gt;&gt;State: update readFileState + transcript
+            Runtime--&gt;&gt;QE: user/tool_result message
+            QE-&gt;&gt;Model: re-sample with augmented transcript
+        end
+        Model--&gt;&gt;QE: final answer
+    end
+
+    QE-&gt;&gt;State: persist transcript / usage / compact boundary
+    QE--&gt;&gt;User: streamed answer / tool summary / final result</code></pre>
+  </details>
+</figure>
+        </div>
+      </section>
+    
+        </main>
+
+        <aside class="toc">
+          <h2>Contents</h2>
+          <p>点击每个上级标题右侧按钮，可折叠它下面的子标题。</p>
+          <div class="toc-scroll">
+            <nav class="toc-nav">
+              
+        <section
+          class="toc-group"
+          data-group-id="结论-2"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#结论-2">
+              <span>结论</span>
+            </a>
+            
+          </div>
+          
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="说明与边界-3"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#说明与边界-3">
+              <span>说明与边界</span>
+            </a>
+            
+          </div>
+          
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="总体架构图-4"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#总体架构图-4">
+              <span>总体架构图</span>
+            </a>
+            
+          </div>
+          
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="一组关键概念-5"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#一组关键概念-5">
+              <span>一组关键概念</span>
+            </a>
+            
+          </div>
+          
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="1-启动链路与模式分流-6"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#1-启动链路与模式分流-6">
+              <span>1. 启动链路与模式分流</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-1-启动链路与模式分流-6"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-1-启动链路与模式分流-6">
+            
+                  <a class="toc-item toc-level-3" href="#1-1-极轻量入口-7">
+                    <span>1.1 极轻量入口</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#1-2-main-tsx-是总装配器-8">
+                    <span>1.2 <code>main.tsx</code> 是总装配器</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#1-3-初始化阶段不是-ui-初始化-而是运行时初始化-9">
+                    <span>1.3 初始化阶段不是 UI 初始化，而是运行时初始化</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#1-4-交互模式与-headless-模式共享-query-ts-但不共享同一层包装-10">
+                    <span>1.4 交互模式与 headless 模式共享 <code>query.ts</code>，但不共享同一层包装</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="2-终端-ui-层-11"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#2-终端-ui-层-11">
+              <span>2. 终端 UI 层</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-2-终端-ui-层-11"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-2-终端-ui-层-11">
+            
+                  <a class="toc-item toc-level-3" href="#2-1-不是直接使用官方-ink-而是自研-深改版终端渲染层-12">
+                    <span>2.1 不是直接使用官方 Ink，而是自研/深改版终端渲染层</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#2-2-screens-repl-tsx-是交互态的整合中枢-13">
+                    <span>2.2 <code>screens/REPL.tsx</code> 是交互态的整合中枢</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#2-3-顶层状态容器很薄-14">
+                    <span>2.3 顶层状态容器很薄</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="3-agent-主循环-15"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#3-agent-主循环-15">
+              <span>3. Agent 主循环</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-3-agent-主循环-15"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-3-agent-主循环-15">
+            
+                  <a class="toc-item toc-level-3" href="#3-1-queryengine-ts-是-headless-sdk-的会话引擎封装-16">
+                    <span>3.1 <code>QueryEngine.ts</code> 是 headless/SDK 的会话引擎封装</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#3-2-query-ts-是真正的-agentic-turn-循环-17">
+                    <span>3.2 <code>query.ts</code> 是真正的 agentic turn 循环</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#3-3-api-层与执行层是分离的-18">
+                    <span>3.3 API 层与执行层是分离的</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="4-命令-工具-技能-插件-mcp-的扩展模型-19"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#4-命令-工具-技能-插件-mcp-的扩展模型-19">
+              <span>4. 命令、工具、技能、插件、MCP 的扩展模型</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-4-命令-工具-技能-插件-mcp-的扩展模型-19"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-4-命令-工具-技能-插件-mcp-的扩展模型-19">
+            
+                  <a class="toc-item toc-level-3" href="#4-1-命令系统-20">
+                    <span>4.1 命令系统</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#4-2-工具系统-21">
+                    <span>4.2 工具系统</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#4-3-技能系统-22">
+                    <span>4.3 技能系统</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#4-4-插件系统-23">
+                    <span>4.4 插件系统</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#4-5-mcp-系统-24">
+                    <span>4.5 MCP 系统</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#4-6-hook-系统-25">
+                    <span>4.6 Hook 系统</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="5-状态管理与持久化-26"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#5-状态管理与持久化-26">
+              <span>5. 状态管理与持久化</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-5-状态管理与持久化-26"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-5-状态管理与持久化-26">
+            
+                  <a class="toc-item toc-level-3" href="#5-1-appstate-是单会话聚合状态-27">
+                    <span>5.1 <code>AppState</code> 是单会话聚合状态</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#5-2-store-实现很轻-28">
+                    <span>5.2 store 实现很轻</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#5-3-transcript-是核心持久化介质-29">
+                    <span>5.3 transcript 是核心持久化介质</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#5-4-memory-与-compact-是长期会话必要设施-30">
+                    <span>5.4 Memory 与 Compact 是长期会话必要设施</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#5-5-文件持久化补充了远程-会话输出链路-31">
+                    <span>5.5 文件持久化补充了远程/会话输出链路</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="6-任务与多-agent-运行模型-32"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#6-任务与多-agent-运行模型-32">
+              <span>6. 任务与多 Agent 运行模型</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-6-任务与多-agent-运行模型-32"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-6-任务与多-agent-运行模型-32">
+            
+                  <a class="toc-item toc-level-3" href="#6-1-task-ts-定义统一任务抽象-33">
+                    <span>6.1 <code>Task.ts</code> 定义统一任务抽象</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#6-2-任务输出走文件-不只走内存-34">
+                    <span>6.2 任务输出走文件，不只走内存</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#6-3-本地-agent-与远程-agent-是对称设计-35">
+                    <span>6.3 本地 Agent 与远程 Agent 是对称设计</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="7-远程-bridge-与-sdk-模式-36"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#7-远程-bridge-与-sdk-模式-36">
+              <span>7. 远程、Bridge 与 SDK 模式</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-7-远程-bridge-与-sdk-模式-36"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-7-远程-bridge-与-sdk-模式-36">
+            
+                  <a class="toc-item toc-level-3" href="#7-1-bridge-与-remote-解决的是两个方向的问题-37">
+                    <span>7.1 <code>bridge/</code> 与 <code>remote/</code> 解决的是两个方向的问题</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#7-2-bridge-是-把本机变成云端工作环境-38">
+                    <span>7.2 Bridge 是“把本机变成云端工作环境”</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#7-3-remotesessionmanager-是-本地查看-控制远程会话-39">
+                    <span>7.3 RemoteSessionManager 是“本地查看/控制远程会话”</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#7-4-headless-sdk-模式是完整的一等模式-40">
+                    <span>7.4 Headless/SDK 模式是完整的一等模式</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="8-安全-权限与沙箱-41"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#8-安全-权限与沙箱-41">
+              <span>8. 安全、权限与沙箱</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-8-安全-权限与沙箱-41"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-8-安全-权限与沙箱-41">
+            
+                  <a class="toc-item toc-level-3" href="#8-1-安全模型分两层-42">
+                    <span>8.1 安全模型分两层</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#8-2-权限系统是策略引擎-不只是弹窗-43">
+                    <span>8.2 权限系统是策略引擎，不只是弹窗</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#8-3-沙箱是独立适配层-44">
+                    <span>8.3 沙箱是独立适配层</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="9-编译期-feature-gate-是系统级设计-45"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#9-编译期-feature-gate-是系统级设计-45">
+              <span>9. 编译期 feature gate 是系统级设计</span>
+            </a>
+            
+          </div>
+          
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="10-目录职责概览-46"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#10-目录职责概览-46">
+              <span>10. 目录职责概览</span>
+            </a>
+            
+          </div>
+          
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="11-架构判断-47"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#11-架构判断-47">
+              <span>11. 架构判断</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-11-架构判断-47"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-11-架构判断-47">
+            
+                  <a class="toc-item toc-level-3" href="#11-1-优势-48">
+                    <span>11.1 优势</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#11-2-代价-49">
+                    <span>11.2 代价</span>
+                  </a>
+                
+
+                  <a class="toc-item toc-level-3" href="#11-3-我对这个仓库的总体定位-50">
+                    <span>11.3 我对这个仓库的总体定位</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="12-推荐阅读顺序-51"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#12-推荐阅读顺序-51">
+              <span>12. 推荐阅读顺序</span>
+            </a>
+            
+          </div>
+          
+        </section>
+      
+
+        <section
+          class="toc-group"
+          data-group-id="13-claude-code-如何读取并理解代码-52"
+          data-collapsed="false"
+        >
+          <div class="toc-group-header">
+            <a class="toc-item toc-level-2 toc-parent" href="#13-claude-code-如何读取并理解代码-52">
+              <span>13. Claude Code 如何读取并理解代码</span>
+            </a>
+            <button
+              class="toc-group-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-controls="toc-group-13-claude-code-如何读取并理解代码-52"
+              aria-label="收起子标题"
+            >
+              <span class="toc-group-toggle-glyph" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <div class="toc-children" id="toc-group-13-claude-code-如何读取并理解代码-52">
+            
+                  <a class="toc-item toc-level-3" href="#13-1-时序图-53">
+                    <span>13.1 时序图</span>
+                  </a>
+                
+          </div>
+        </section>
+      
+            </nav>
+            <div class="footer-note">
+              对应 Markdown：<a href="archtecture.md">archtecture.md</a>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <script>
+      (() => {
+        const groups = [...document.querySelectorAll('.toc-group[data-group-id]')];
+        if (groups.length === 0) return;
+
+        const storageKey = 'review-toc-groups-v2';
+        let savedState = {};
+
+        try {
+          savedState = JSON.parse(window.localStorage.getItem(storageKey) || '{}');
+        } catch {}
+
+        const apply = (group, collapsed) => {
+          const button = group.querySelector('.toc-group-toggle');
+          const children = group.querySelector('.toc-children');
+          if (!button || !children) return;
+
+          group.dataset.collapsed = collapsed ? 'true' : 'false';
+          button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+          button.setAttribute('aria-label', collapsed ? '展开子标题' : '收起子标题');
+          children.hidden = collapsed;
+        };
+
+        groups.forEach(group => {
+          const groupId = group.dataset.groupId;
+          if (!groupId) return;
+
+          const collapsed = savedState[groupId] ?? true;
+          apply(group, collapsed);
+
+          const button = group.querySelector('.toc-group-toggle');
+          if (!button) return;
+
+          button.addEventListener('click', () => {
+            const nextCollapsed = group.dataset.collapsed !== 'true';
+            savedState[groupId] = nextCollapsed;
+            window.localStorage.setItem(storageKey, JSON.stringify(savedState));
+            apply(group, nextCollapsed);
+          });
+        });
+      })();
+    </script>
+    
+    <script type="module">
+      import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: 'base',
+        securityLevel: 'loose',
+        themeVariables: {
+          background: '#09121f',
+          fontFamily: 'Avenir Next, Helvetica Neue, PingFang SC, sans-serif',
+          primaryColor: '#0f1930',
+          primaryTextColor: '#edf6ff',
+          primaryBorderColor: '#39d7ff',
+          secondaryColor: '#0d1629',
+          tertiaryColor: '#121f39',
+          lineColor: '#46dbff',
+          signalColor: '#46dbff',
+          actorBorder: '#39d7ff',
+          actorBkg: '#0f1930',
+          actorTextColor: '#edf6ff',
+          activationBkgColor: '#16314e',
+          activationBorderColor: '#61dfff',
+          sequenceNumberColor: '#09121f',
+          labelBoxBkgColor: '#182440',
+          labelBoxBorderColor: '#5d7cff',
+          labelTextColor: '#edf6ff',
+          loopTextColor: '#c8d8f0',
+          noteTextColor: '#fff5ef',
+          noteBkgColor: '#3a1e22',
+          noteBorderColor: '#ff8d68'
+        },
+        themeCSS: '.messageText, .labelText, .loopText, .noteText, .actor text, text, .nodeLabel, .edgeLabel { fill: #edf6ff !important; color: #edf6ff !important; font-family: Avenir Next, Helvetica Neue, PingFang SC, sans-serif !important; } .actor rect, .actor line, .actor-man line, .actor-man circle { fill: #0f1930 !important; stroke: #39d7ff !important; } .messageLine0, .messageLine1, .loopLine, .flowchart-link { stroke: #46dbff !important; } .labelBox, .edgeLabel rect { fill: #182440 !important; stroke: #5d7cff !important; } .note { fill: #3a1e22 !important; stroke: #ff8d68 !important; } .activation0, .activation1, .activation2 { fill: #16314e !important; stroke: #61dfff !important; } .node rect, .node path, .node polygon, .node circle, .node ellipse { stroke-width: 1.4px !important; filter: drop-shadow(0 0 12px rgba(70, 219, 255, 0.14)); }'
+      });
+
+      const nodes = [...document.querySelectorAll('.mermaid')];
+      if (nodes.length > 0) {
+        try {
+          await mermaid.run({ nodes });
+        } catch (error) {
+          console.error('Mermaid render failed:', error);
+        }
+      }
+    </script>
+  </body>
+</html>

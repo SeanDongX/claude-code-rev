@@ -1,0 +1,68 @@
+%% eyebrow: Architecture Map
+%% caption: Claude Code 总体架构图
+%% source: architecture-overview.mmd
+%% linkLabel: Mermaid
+flowchart TB
+    U([用户输入<br/>SDK stdin<br/>远程事件])
+
+    subgraph L1["Entry & Boot"]
+        BOOT["bootstrap-entry.ts<br/>macro bootstrap"]
+        CLI["entrypoints/cli.tsx<br/>fast path / mode routing"]
+        MAIN["main.tsx<br/>init / commands / tools<br/>MCP / plugins / skills"]
+    end
+
+    subgraph L2["Interaction Surface"]
+        REPL["screens/REPL.tsx<br/>Ink UI / session orchestration"]
+        HEADLESS["cli/print.ts + structuredIO.ts<br/>headless / SDK transport"]
+    end
+
+    subgraph L3["Agent Runtime"]
+        ENGINE["QueryEngine.ts<br/>session shell"]
+        QUERY["query.ts<br/>streaming / tool turns<br/>compact / fallback / hooks"]
+    end
+
+    subgraph L4["Execution & Extension"]
+        CMD["Commands"]
+        TOOLS["Tools"]
+        EXT["MCP / Plugins / Skills"]
+        TASKS["Tasks / Remote Sessions"]
+    end
+
+    subgraph L5["State & Safety"]
+        STATE["AppState / transcript<br/>sessionStorage / memdir"]
+        SAFE["Permissions / Sandbox<br/>policy guards"]
+        OUT["Terminal UI / structured output"]
+    end
+
+    U --> BOOT --> CLI --> MAIN
+    MAIN --> REPL
+    MAIN --> HEADLESS
+    REPL --> QUERY
+    HEADLESS --> ENGINE
+    ENGINE --> QUERY
+
+    MAIN -. loads .-> CMD
+    MAIN -. loads .-> TOOLS
+    MAIN -. loads .-> EXT
+
+    QUERY --> TOOLS
+    QUERY --> TASKS
+    EXT --> TOOLS
+    TOOLS --> STATE
+    TASKS --> STATE
+    CMD --> STATE
+    SAFE -. guards .-> TOOLS
+    SAFE -. guards .-> TASKS
+    STATE --> OUT
+
+    classDef entry fill:#111c36,stroke:#46dbff,color:#edf6ff,stroke-width:1.4px;
+    classDef surface fill:#18254a,stroke:#7c8dff,color:#edf6ff,stroke-width:1.4px;
+    classDef core fill:#0f2f43,stroke:#63efff,color:#edf6ff,stroke-width:1.6px;
+    classDef capability fill:#1a213e,stroke:#ff8d68,color:#fff4ef,stroke-width:1.4px;
+    classDef foundation fill:#162131,stroke:#8ce7ff,color:#edf6ff,stroke-width:1.4px;
+
+    class U,BOOT,CLI,MAIN entry;
+    class REPL,HEADLESS surface;
+    class ENGINE,QUERY core;
+    class CMD,TOOLS,EXT,TASKS capability;
+    class STATE,SAFE,OUT foundation;
