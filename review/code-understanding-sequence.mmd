@@ -1,0 +1,40 @@
+%% eyebrow: Sequence Diagram
+%% caption: Claude Code 读取并理解代码时序图
+%% source: code-understanding-sequence.mmd
+%% linkLabel: Mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant Input as processUserInput()
+    participant QE as QueryEngine / query.ts
+    participant Ctx as Context Builder
+    participant Model
+    participant Runtime as toolExecution.ts
+    participant Tools as Grep / Glob / FileRead / LSP
+    participant State as transcript / readFileState
+
+    User->>Input: prompt / pasted files / slash command
+    Input->>Ctx: getAttachmentMessages()
+    Ctx-->>Input: @提及文件 / IDE 选区 / memories / diagnostics
+    Input->>QE: normalized user message + attachments
+    QE->>Ctx: fetchSystemPromptParts()
+    Ctx-->>QE: systemPrompt + CLAUDE.md + gitStatus
+    QE->>Model: messages + system prompt + tool schemas
+
+    alt 首轮上下文足够
+        Model-->>QE: final answer
+    else 需要更多代码上下文
+        loop 直到上下文足够
+            Model->>Runtime: tool_use(Grep / Glob / FileRead / LSP)
+            Runtime->>Tools: validate + permission + execute
+            Note right of Tools: FileRead 默认直接读文本并加行号<br/>LSP 返回 definition / refs / symbols / hover
+            Tools-->>Runtime: 文本片段 / 搜索命中 / 语义结果
+            Runtime->>State: update readFileState + transcript
+            Runtime-->>QE: user/tool_result message
+            QE->>Model: re-sample with augmented transcript
+        end
+        Model-->>QE: final answer
+    end
+
+    QE->>State: persist transcript / usage / compact boundary
+    QE-->>User: streamed answer / tool summary / final result

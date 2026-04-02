@@ -1,0 +1,49 @@
+%% eyebrow: Understanding Flow
+%% caption: Claude Code 读取并理解代码流程图
+%% source: code-understanding-flow.mmd
+%% linkLabel: Mermaid
+flowchart TB
+    INPUT([用户请求<br/>附件 / @提及 / slash command])
+    CONTEXT["装配上下文<br/>system prompt + CLAUDE.md<br/>git status + memories + diagnostics"]
+    SAMPLE["QueryEngine / query.ts<br/>采样当前 turn"]
+    DECIDE{"上下文是否足够?"}
+    FINAL([输出回答<br/>tool summary / final result])
+
+    TOOL["assistant 发起 tool_use"]
+    EXEC["toolExecution.ts<br/>校验权限 / 并发策略 / 执行"]
+    RESULT["tool_result<br/>文本片段 / 搜索命中 / 语义结果"]
+    STATE["transcript + readFileState<br/>把新结果写回上下文"]
+
+    subgraph SEARCH["按需检索代码"]
+        GLOB["GlobTool<br/>先找文件范围"]
+        GREP["GrepTool<br/>找符号 / 文本命中"]
+        READ["FileReadTool<br/>直接读取源码文本<br/>补行号 / 分段返回"]
+        LSP["LSPTool<br/>definition / refs / symbols / hover"]
+    end
+
+    INPUT --> CONTEXT --> SAMPLE --> DECIDE
+    DECIDE -- 足够 --> FINAL
+    DECIDE -- 不足 --> TOOL --> EXEC
+    EXEC --> GLOB
+    EXEC --> GREP
+    EXEC --> READ
+    EXEC --> LSP
+    GLOB --> RESULT
+    GREP --> RESULT
+    READ --> RESULT
+    LSP --> RESULT
+    RESULT --> STATE --> SAMPLE
+
+    classDef input fill:#111c36,stroke:#46dbff,color:#edf6ff,stroke-width:1.4px;
+    classDef decision fill:#241f3b,stroke:#7c8dff,color:#edf6ff,stroke-width:1.5px;
+    classDef tool fill:#122d42,stroke:#63efff,color:#edf6ff,stroke-width:1.5px;
+    classDef search fill:#1a213e,stroke:#ff8d68,color:#fff4ef,stroke-width:1.4px;
+    classDef result fill:#162131,stroke:#8ce7ff,color:#edf6ff,stroke-width:1.4px;
+    classDef final fill:#132842,stroke:#67f3c5,color:#edf6ff,stroke-width:1.5px;
+
+    class INPUT,CONTEXT,SAMPLE input;
+    class DECIDE decision;
+    class TOOL,EXEC tool;
+    class GLOB,GREP,READ,LSP search;
+    class RESULT,STATE result;
+    class FINAL final;
